@@ -2036,6 +2036,22 @@ static void SumSendInitSeat(int seat) {
             if (!savedLast.empty()) j += ",\"digestLast\":" + savedLast;
             if (!savedModel.empty()) j += ",\"digestModel\":" + WxJsonStr(savedModel);
             if (!savedScroll.empty()) j += ",\"digestScroll\":" + savedScroll;
+            // the keeper's and the pin's seats ride the init from the host's
+            // own settings.json: the card's page is NavigateToString'd - a
+            // data: origin keeps no localStorage - so the seats the page
+            // saved never came back with a restart. Filed under this
+            // document's own id (one keeper and one pin per summary), handed
+            // back only with the digest they were planted in, and the page
+            // still validates each against the digest's own text before a
+            // single gold or green pixel paints.
+            std::string savedBook = AiGetSetting("summary.book." + docId);
+            crxk::J bookChk;
+            if (!savedBook.empty() && crxk::JParse(savedBook, bookChk) && bookChk.t == 'o')
+                j += ",\"bookSeat\":" + savedBook;
+            std::string savedPinSeat = AiGetSetting("summary.pin." + docId);
+            crxk::J pinChk;
+            if (!savedPinSeat.empty() && crxk::JParse(savedPinSeat, pinChk) && pinChk.t == 'o')
+                j += ",\"pinSeat\":" + savedPinSeat;
         }
         g_sumInitDoc[SUM_DOC] = AiDocSessionKey(DVF().path);
     } else {
@@ -2055,6 +2071,16 @@ static void SumSendInitSeat(int seat) {
             j += ",\"digest\":" + WxJsonStr(savedDigest);
             std::string savedModel = AiGetSetting("summary.digest." + g_sumWebDocId + ".model");
             if (!savedModel.empty()) j += ",\"digestModel\":" + WxJsonStr(savedModel);
+            // the web seat's keeper and pin ride the same host-side seats as
+            // the document's, keyed by the page's own address id
+            std::string savedBook = AiGetSetting("summary.book." + g_sumWebDocId);
+            crxk::J bookChk;
+            if (!savedBook.empty() && crxk::JParse(savedBook, bookChk) && bookChk.t == 'o')
+                j += ",\"bookSeat\":" + savedBook;
+            std::string savedPinSeat = AiGetSetting("summary.pin." + g_sumWebDocId);
+            crxk::J pinChk;
+            if (!savedPinSeat.empty() && crxk::JParse(savedPinSeat, pinChk) && pinChk.t == 'o')
+                j += ",\"pinSeat\":" + savedPinSeat;
         }
         g_sumInitDoc[SUM_WEB] = g_sumWebDocId;
     }
@@ -2906,6 +2932,10 @@ static void SumPanelMessage(const wchar_t* json, int seat) {
                 AiSetSetting("summary.digest." + docId + ".last", "");
                 AiSetSetting("summary.digest." + docId + ".model", "");
                 AiSetSetting("summary.digest." + docId + ".scroll", "");
+                // Reset is the whole board going: the keeper and the pin rode
+                // the digest the user just wiped - their seats go with it
+                AiSetSetting("summary.book." + docId, "");
+                AiSetSetting("summary.pin." + docId, "");
             }
         }
     } else if (t == "save-scroll") {   // the digest's reader seat, per subject
@@ -2921,6 +2951,32 @@ static void SumPanelMessage(const wchar_t* json, int seat) {
             } else if (!g_sumWebDocId.empty()) {
                 int top = max(0, (int)tp->d);
                 AiSetSetting("summary.digest." + g_sumWebDocId + ".scroll", std::to_string(top));
+            }
+        }
+    } else if (t == "book-seat" || t == "pin-seat") {
+        // the gold keeper's and the green pin's seats ride the host's own
+        // disk: the card's page is NavigateToString'd - a data: origin keeps
+        // no localStorage, every write threw silently - so the seats the
+        // page saved never came back with the app. The settings file is the
+        // seat that outlives it, keyed by the subject (the document's or the
+        // page's own id, one keeper and one pin per summary); the page
+        // validates the seat against the digest's own text before it paints.
+        std::string docId = (seat == SUM_DOC)
+            ? (DVF().path.empty() ? std::string() : AiDocSessionKey(DVF().path))
+            : g_sumWebDocId;
+        const crxk::J* op = m.get("op");
+        if (!docId.empty() && op && op->t == 's') {
+            std::string base = (t == "book-seat") ? "summary.book." : "summary.pin.";
+            if (op->s == "set") {
+                // the page ships the seat as its own JSON string; it goes on
+                // disk verbatim, but only once it parses as an object - a
+                // malformed frame never reaches settings.json
+                const crxk::J* sj = m.get("json");
+                crxk::J chk;
+                if (sj && sj->t == 's' && crxk::JParse(sj->s, chk) && chk.t == 'o')
+                    AiSetSetting(base + docId, sj->s);
+            } else if (op->s == "clear") {
+                AiSetSetting(base + docId, "");
             }
         }
     } else if (t == "close") {

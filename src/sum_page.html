@@ -186,10 +186,13 @@ body.ctrlhover #digest{cursor:pointer;}
    same green rides a pin: Ctrl pins the popup and the plate stands over the
    pinned word or selection through everything short of the user's own plain
    click on the card's content or a new highlight - popup folds, Esc, the
-   card closing, an app restart, even a reboot (the pin rides localStorage).
-   Hover borrows the plate only when no pin is standing. */
+   card closing, an app restart, even a reboot (the pin rides the host's
+   settings.json seat). Hover borrows the plate only when no pin is standing.
+   The plate sits ABOVE the gold keeper (z 12 over 11): hovering any word -
+   the bookmarked one included - shows the green, bookmarking is no
+   exception to the hover. */
 #wordPlate{position:absolute; pointer-events:none; background:var(--platebg);
-  border:1px solid var(--plateedge); border-radius:3px; display:none; z-index:10;
+  border:1px solid var(--plateedge); border-radius:3px; display:none; z-index:12;
   box-sizing:border-box;}
 
 /* The word plate's action popup (Avalanche's Ctrl-over-a-word popup): three
@@ -209,9 +212,12 @@ body.ctrlhover #digest{cursor:pointer;}
   -webkit-user-select:text; user-select:text; cursor:auto;}
 
 /* The Bookmark Plate (the reader's gold keeper): one per summary, planted by
-   the star and a word click, riding a localStorage seat keyed by the digest's
-   own hash - the card, the app and the machine all leave it standing. The
-   star's second click jumps back, flashes the word and arms the next keeper. */
+   the star and a word click, riding a seat keyed by the digest's own hash -
+   the seat's home is the host's settings.json (a data: origin keeps no
+   localStorage), so the card, the app and the machine all leave it standing.
+   It sits UNDER the hover plate (z 11 under 12): the green answers the
+   pointer over the keeper's own word too. The star's second click jumps
+   back, flashes the word and arms the next keeper. */
 #bookPlate{position:absolute; pointer-events:none; background:rgba(184,134,11,0.55);
   border:1px solid rgba(255,213,74,0.90); border-radius:3px; display:none; z-index:11;
   box-sizing:border-box;}
@@ -227,8 +233,8 @@ body.ctrlhover #digest{cursor:pointer;}
   50%{box-shadow:0 0 0 4px rgba(255,213,74,0.16);}}
 body.bm-armed #digest{cursor:crosshair;}
 /* The keeper's word from the card: a small gold line at the digest's foot
-   that fades on its own - "boom, bookmark saved" - without taking the
-   pointer off the word it names. */
+   that fades on its own - "bookmarked" - without taking the pointer off the
+   word it names. */
 #bmToast{position:absolute; left:50%; bottom:12px; transform:translate(-50%,8px); opacity:0;
   pointer-events:none; z-index:40; background:#2f2f2f; border:1px solid #8a6d1a; color:#ffd54a;
   font-size:12px; font-weight:600; padding:7px 14px; border-radius:6px; white-space:nowrap;
@@ -528,7 +534,12 @@ var S = {
   model: "",
   book: null,        // {s,e,w,range} - the gold bookmark: one per summary
   bmArmed: false,    // the star armed placement: the next word click plants it
-  bookFlash: null    // a just-jumped bookmark's range: the plate flashes once
+  bookFlash: null,   // a just-jumped bookmark's range: the plate flashes once
+  bookSeatNet: null, // the host's own copy of the keeper's seat (the init's
+                     // bookSeat): the disk this page never had - the card is
+                     // NavigateToString'd, a data: origin keeps no storage,
+                     // so only the host's settings.json rides out a restart
+  pinSeatNet: null   // the green pin's seat on the same ride
 };
 
 var prefetch = {
@@ -740,12 +751,12 @@ function closeWordPop(){    // the popup folds; the pin and its green do not
   pop.style.display="none"; popAns.style.display="none"; popAns.textContent="";
 }
 function dropPin(){         // the pin leaves the SCREEN - memory and plate;
-  S.pin=null;               // the saved seat in localStorage stays, so a
-  plate.style.display="none";   // reopen of the same digest re-stands the green
+  S.pin=null;               // the saved seat stays (host's row and mirror), so
+  plate.style.display="none";   // a reopen of the same digest re-stands the green
 }
 function clearPin(){        // the user's own plain click: the pin leaves the
   dropPin();                // screen AND the saved seat - nothing rides it out
-  try{ localStorage.removeItem("summary.pin"); }catch(e){}
+  pinSeatDrop();            // of the host's disk either
 }
 /* The pin's coordinates in the digest's own text: Range.toString up to each
    boundary aggregates text nodes the same way textContent does, so a saved
@@ -787,13 +798,26 @@ function savePin(){   // the pin's seat on disk: it survives the card closing,
   if(!S.pin || !S.pin.range || S.pin.s<0 || S.pin.e<=S.pin.s) return;  // the app,
   var text=$("digest").textContent||"";                               // the machine
   if(S.pin.e>text.length) return;
-  try{ localStorage.setItem("summary.pin",
-        JSON.stringify({s:S.pin.s, e:S.pin.e, w:text.slice(S.pin.s,S.pin.e),
-                        d:text.length, h:text.slice(0,80)})); }catch(e){}
+  var seat={s:S.pin.s, e:S.pin.e, w:text.slice(S.pin.s,S.pin.e),
+            d:text.length, h:text.slice(0,80)};
+  S.pinSeatNet=seat;   // the host's settings.json is the seat that endures -
+  post({type:"pin-seat", op:"set", json:JSON.stringify(seat)});   // this page's
+                       // own localStorage is a data: origin's memory, it dies
+                       // with the navigation; it stays a mirror for hosts
+                       // that do keep storage
+  try{ localStorage.setItem("summary.pin", JSON.stringify(seat)); }catch(e){}
+}
+function pinSeatDrop(){   // a seat that no longer reads true leaves BOTH homes:
+  S.pinSeatNet=null;      // the host's row (the page asks, the host wipes) and
+  post({type:"pin-seat", op:"clear"});   // the local mirror
+  try{ localStorage.removeItem("summary.pin"); }catch(e){}
 }
 function restorePin(){   // the green comes back with the digest it pinned:
-  var raw=null;          // a fold, a restart or a reboot re-stands it here
-  try{ raw=localStorage.getItem("summary.pin"); }catch(e){}
+  var raw=null;          // a fold, a restart or a reboot re-stands it here -
+  if(S.pinSeatNet){      // the seat rides the init the host sent, and only a
+    try{ raw=JSON.stringify(S.pinSeatNet); }catch(e){}   // host without one
+  }                      // falls back to the local mirror
+  if(!raw){ try{ raw=localStorage.getItem("summary.pin"); }catch(e){} }
   if(!raw) return;
   var o=null; try{ o=JSON.parse(raw); }catch(e){}
   var text=$("digest").textContent||"";
@@ -801,10 +825,10 @@ function restorePin(){   // the green comes back with the digest it pinned:
         || o.s<0 || o.e<=o.s || o.e>text.length
         || text.length!==o.d || text.slice(0,(o.h||"").length)!==o.h
         || text.slice(o.s,o.e)!==o.w;
-  if(bad){ try{ localStorage.removeItem("summary.pin"); }catch(e){} return; }
+  if(bad){ pinSeatDrop(); return; }
   var r=rangeOfOffsets(o.s,o.e);
   var word=o.w.replace(/\s+/g," ").trim();
-  if(!r || !word){ try{ localStorage.removeItem("summary.pin"); }catch(e){} return; }
+  if(!r || !word){ pinSeatDrop(); return; }
   S.pin={word:word.length>1500?word.slice(0,1500):word,
          ctx:sentenceCtx(text,o.s,o.e), range:r, s:o.s, e:o.e};
   pinPlateFromRect(r.getBoundingClientRect());   // the plate only - the popup
@@ -822,12 +846,15 @@ function pinPlateFromRect(r){   // the plate marks the pin's VISIBLE slice: a
 }
 /* ---- The Bookmark: one gold keeper per summary ----
    The star beside the genre dropdown arms the placement, a plain word click
-   plants the keeper, and the seat rides localStorage under the DIGEST'S OWN
-   HASH - never a global slot - so every summary keeps its own bookmark: two
-   documents, two keepers, one per summary, and the card closing, the app,
-   the whole machine down, none of it takes the gold away. The star's second
-   click is the round trip: scroll back to the keeper, flash it, clear the
-   seat, and arm the next placement in the same gesture. */
+   plants the keeper, and the seat rides the HOST's settings.json keyed by
+   the digest's own hash in its payload - never a global slot - so every
+   summary keeps its own bookmark: two documents, two keepers, one per
+   summary. The page's own localStorage cannot hold it (NavigateToString
+   makes the card a data: origin - storage throws there, silently), so the
+   host carries the seat and hands it back in the init. The card closing,
+   the app, the whole machine down, none of it takes the gold away. The
+   star's second click is the round trip: scroll back to the keeper, flash
+   it, clear the seat, and arm the next placement in the same gesture. */
 var bookPlate=$("bookPlate"), bmToast=$("bmToast"), toastTimer=null;
 function toast(msg){
   bmToast.textContent=msg||"";
@@ -839,7 +866,9 @@ function toast(msg){
 /* The seat's address is the digest itself: djb2 over the rendered text plus
    its length. Two summaries never share a seat, the same digest always does
    (a reopen, a rerun landing the same words), and another summary's seat
-   waits untouched while this one stands. */
+   waits untouched while this one stands. The hash names the LOCAL mirror's
+   key and rides inside the host's seat payload as the length and the head;
+   the host files the seat under the subject itself. */
 function digestKey(){
   var t=$("digest").textContent||"", h=5381, i;
   for(i=0;i<t.length;i++) h=((h<<5)+h+t.charCodeAt(i))|0;
@@ -863,13 +892,25 @@ function saveBookSeat(){   // the keeper's seat on disk: it survives the card,
   if(!S.book || S.book.s<0 || S.book.e<=S.book.s) return;   // the app, the
   var text=$("digest").textContent||"";                     // machine
   if(S.book.e>text.length) return;
-  try{ localStorage.setItem(digestKey(),
-        JSON.stringify({s:S.book.s, e:S.book.e, w:text.slice(S.book.s,S.book.e),
-                        d:text.length, h:text.slice(0,80)})); }catch(e){}
+  var seat={s:S.book.s, e:S.book.e, w:text.slice(S.book.s,S.book.e),
+            d:text.length, h:text.slice(0,80)};
+  S.bookSeatNet=seat;   // the seat's real home is the host's settings.json -
+  post({type:"book-seat", op:"set", json:JSON.stringify(seat)});   // keyed by
+                        // the subject the digest belongs to; the local mirror
+                        // below serves only hosts that keep storage
+  try{ localStorage.setItem(digestKey(), JSON.stringify(seat)); }catch(e){}
+}
+function bookSeatDrop(){  // a stale seat leaves both homes: the host's row and
+  S.bookSeatNet=null;     // the local mirror - nothing of the old keeper waits
+  post({type:"book-seat", op:"clear"});
+  try{ localStorage.removeItem(digestKey()); }catch(e){}
 }
 function restoreBook(){   // the gold comes home with the digest it was
-  var raw=null;           // planted in - and only with it: the key IS the text
-  try{ raw=localStorage.getItem(digestKey()); }catch(e){}
+  var raw=null;           // planted in - and only with it: the init the host
+  if(S.bookSeatNet){      // sent carries the seat; a host without one falls
+    try{ raw=JSON.stringify(S.bookSeatNet); }catch(e){}   // back to the mirror
+  }
+  if(!raw){ try{ raw=localStorage.getItem(digestKey()); }catch(e){} }
   if(!raw) return;
   var o=null; try{ o=JSON.parse(raw); }catch(e){}
   var text=$("digest").textContent||"";
@@ -877,9 +918,9 @@ function restoreBook(){   // the gold comes home with the digest it was
         || o.s<0 || o.e<=o.s || o.e>text.length
         || text.length!==o.d || text.slice(0,(o.h||"").length)!==o.h
         || text.slice(o.s,o.e)!==o.w;
-  if(bad){ try{ localStorage.removeItem(digestKey()); }catch(e){} return; }
+  if(bad){ bookSeatDrop(); return; }
   var r=rangeOfOffsets(o.s,o.e);
-  if(!r){ try{ localStorage.removeItem(digestKey()); }catch(e){} return; }
+  if(!r){ bookSeatDrop(); return; }
   S.book={s:o.s, e:o.e, w:o.w, range:r};
   bookPlateFromRect(r.getBoundingClientRect());   // the plate only - nothing
   starPaint();                                    // scrolls, the star fills
@@ -889,8 +930,8 @@ function dropBook(){    // the gold leaves the screen; the seat on disk stays
   bookPlate.style.display="none";
 }
 function clearBook(){   // the star's own hand: the gold AND the seat go
-  dropBook();
-  try{ localStorage.removeItem(digestKey()); }catch(e){}
+  dropBook();           // - the host's row included
+  bookSeatDrop();
 }
 function starPaint(){   // the star's three faces: quiet, armed (pulsing,
   var b=$("bBook");     // waiting for the word), set (gold fill - a keeper
@@ -942,7 +983,7 @@ function placeBookmark(w){   // the armed click found a word: the gold lands,
   bookPlate.classList.remove("flash");
   bookPlateFromRect(w.rect);
   starPaint();
-  toast("Boom - bookmark saved");
+  toast("Bookmarked");
 }
 $("bBook").onclick=function(){
   if(S.book){
@@ -1393,6 +1434,11 @@ function handleHostMessage(m){
     S.start=m.start||1;
     S.rangePages=m.rangePages||20;
     S.model=m.model||"";
+    // the seats ride the init from the host's own settings.json: whatever the
+    // last navigation left on the page dies here first, then the digest (if
+    // any) paints and the seats re-stand over it - gold and green
+    S.bookSeatNet=(m.bookSeat&&typeof m.bookSeat==="object")?m.bookSeat:null;
+    S.pinSeatNet=(m.pinSeat&&typeof m.pinSeat==="object")?m.pinSeat:null;
     if(m.ping!==undefined) S.pingEnabled=!!m.ping;
     if(m.buffer!==undefined) S.bufferEnabled=!!m.buffer;
     if(m.recap!==undefined) S.recapEnabled=!!m.recap;
@@ -1707,6 +1753,9 @@ $("bStart").onclick=function(){ startGen(false); };
 $("bReset").onclick=function(){
   S.gen++; S.generating=false; S.full=""; S.shown=0; S.incoming=[]; typeStop();
   $("digest").innerHTML=""; closeWordPop(); dropPin(); dropBook();
+  S.pinSeatNet=null; S.bookSeatNet=null;      // Reset is the whole board going:
+  post({type:"pin-seat", op:"clear"});        // the pin's and the keeper's seats
+  post({type:"book-seat", op:"clear"});       // die with the digest they rode
   S.bmArmed=false; S.bookFlash=null; starPaint();
   overlay("",false); emptyState(true,false);
   try{ $("digest").scrollTop=0; }catch(e){}
