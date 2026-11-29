@@ -10,7 +10,8 @@
    Row 0: reading navigator in ONE row - Ping + Recap bookending left of stepper,
    Discord + Buffer bookending right of stepper.
    Row 1: Start (dark green) & Reset (dark blue) buttons.
-   Row 2: Range chips (1..100, All), Word ceiling, Language, Book genre dropdowns.
+   Row 2: Range chips (1..100, All), Word ceiling, Language, Book genre dropdowns,
+   the bookmark star.
    Row 3: Typeset justified digest with word hover plate (#B31B5E20 / #E60F3D14) & empty state.
    Row 4: Hairline rule.
    Row 5: Status bar (progress/counts, model, buffer state, pages left).
@@ -207,6 +208,33 @@ body.ctrlhover #digest{cursor:pointer;}
   white-space:pre-wrap; word-break:break-word; max-height:220px; overflow-y:auto;
   -webkit-user-select:text; user-select:text; cursor:auto;}
 
+/* The Bookmark Plate (the reader's gold keeper): one per summary, planted by
+   the star and a word click, riding a localStorage seat keyed by the digest's
+   own hash - the card, the app and the machine all leave it standing. The
+   star's second click jumps back, flashes the word and arms the next keeper. */
+#bookPlate{position:absolute; pointer-events:none; background:rgba(184,134,11,0.55);
+  border:1px solid rgba(255,213,74,0.90); border-radius:3px; display:none; z-index:11;
+  box-sizing:border-box;}
+#bookPlate.flash{animation:bmFlash 1.15s ease-out 1;}
+@keyframes bmFlash{0%{background:rgba(255,213,74,0.95); box-shadow:0 0 16px rgba(255,213,74,0.85);}
+  100%{background:rgba(184,134,11,0.55); box-shadow:0 0 0 rgba(255,213,74,0);}}
+/* The star's three faces: quiet outline, armed pulse (waiting for the word),
+   set - gold fill saying a keeper stands. While armed the digest reads as a
+   target: the crosshair replaces the I-beam and the hover plate stands down. */
+#bBook.armed{color:#ffd54a; border-color:#8a6d1a; animation:bmPulse 1.6s ease-in-out infinite;}
+#bBook.set{color:#ffd54a; background:#3a3014; border-color:#8a6d1a;}
+@keyframes bmPulse{0%,100%{box-shadow:0 0 0 0 rgba(255,213,74,0);}
+  50%{box-shadow:0 0 0 4px rgba(255,213,74,0.16);}}
+body.bm-armed #digest{cursor:crosshair;}
+/* The keeper's word from the card: a small gold line at the digest's foot
+   that fades on its own - "boom, bookmark saved" - without taking the
+   pointer off the word it names. */
+#bmToast{position:absolute; left:50%; bottom:12px; transform:translate(-50%,8px); opacity:0;
+  pointer-events:none; z-index:40; background:#2f2f2f; border:1px solid #8a6d1a; color:#ffd54a;
+  font-size:12px; font-weight:600; padding:7px 14px; border-radius:6px; white-space:nowrap;
+  box-shadow:0 4px 14px rgba(0,0,0,.5); transition:opacity .22s ease, transform .22s ease;}
+#bmToast.show{opacity:1; transform:translate(-50%,0);}
+
 /* The card is an overlay of the main frame, not a window: it fills the
    controller's bounds edge to edge, SQUARE - no radius, no shadow, no body
    margin. The old plate rounded itself 10px and cast a 44px shadow onto the
@@ -360,6 +388,7 @@ html,body{margin:0; background-color:#141414 !important;}
           <option value="science">Science</option>
           <option value="biography">Biography</option>
         </select>
+        <button class="nbtn" id="bBook" title="Bookmark - click the star, then a word, and your place turns gold">&#xE735;</button>
       </div>
     </div>
     <div class="row" id="chipsWeb" style="display:none">
@@ -384,6 +413,7 @@ html,body{margin:0; background-color:#141414 !important;}
     <div id="digestWrap">
       <div id="digest"></div>
       <div id="wordPlate"></div>
+      <div id="bookPlate"></div>
       <div id="wordPop">
         <div class="wpRow">
           <button class="wpBtn" id="wpDefine">Define</button>
@@ -408,6 +438,7 @@ html,body{margin:0; background-color:#141414 !important;}
         <div id="emptyDots"><i></i><i></i><i></i></div>
       </div>
       <div id="overlay"><div id="ovText"></div></div>
+      <div id="bmToast"></div>
     </div>
     <!-- Row 4: Rule -->
     <div id="rule"></div>
@@ -494,7 +525,10 @@ var S = {
   recapEnabled: false,
   discordEnabled: false,
   genStartTime: 0,
-  model: ""
+  model: "",
+  book: null,        // {s,e,w,range} - the gold bookmark: one per summary
+  bmArmed: false,    // the star armed placement: the next word click plants it
+  bookFlash: null    // a just-jumped bookmark's range: the plate flashes once
 };
 
 var prefetch = {
@@ -786,6 +820,160 @@ function pinPlateFromRect(r){   // the plate marks the pin's VISIBLE slice: a
   plate.style.height=(bot-top+2)+"px";
   plate.style.display="block";
 }
+/* ---- The Bookmark: one gold keeper per summary ----
+   The star beside the genre dropdown arms the placement, a plain word click
+   plants the keeper, and the seat rides localStorage under the DIGEST'S OWN
+   HASH - never a global slot - so every summary keeps its own bookmark: two
+   documents, two keepers, one per summary, and the card closing, the app,
+   the whole machine down, none of it takes the gold away. The star's second
+   click is the round trip: scroll back to the keeper, flash it, clear the
+   seat, and arm the next placement in the same gesture. */
+var bookPlate=$("bookPlate"), bmToast=$("bmToast"), toastTimer=null;
+function toast(msg){
+  bmToast.textContent=msg||"";
+  bmToast.classList.remove("show"); void bmToast.offsetWidth;
+  bmToast.classList.add("show");
+  if(toastTimer) clearTimeout(toastTimer);
+  toastTimer=setTimeout(function(){ bmToast.classList.remove("show"); },2800);
+}
+/* The seat's address is the digest itself: djb2 over the rendered text plus
+   its length. Two summaries never share a seat, the same digest always does
+   (a reopen, a rerun landing the same words), and another summary's seat
+   waits untouched while this one stands. */
+function digestKey(){
+  var t=$("digest").textContent||"", h=5381, i;
+  for(i=0;i<t.length;i++) h=((h<<5)+h+t.charCodeAt(i))|0;
+  return "summary.book."+(h>>>0).toString(36)+"."+t.length;
+}
+function bookPlateFromRect(r){   // the pin's plate math with one difference:
+  var wrapR=$("digestWrap").getBoundingClientRect();   // a word fully scrolled
+  var dig=$("digest").getBoundingClientRect();         // past HIDES - the scroll
+  if(r.bottom<dig.top-2 || r.top>dig.bottom+2){        // brings it back itself
+    bookPlate.style.display="none"; return;
+  }
+  var top=Math.max(r.top,dig.top), bot=Math.min(r.bottom,dig.bottom);
+  if(bot<top) bot=top;
+  bookPlate.style.left=(r.left-wrapR.left-2)+"px";
+  bookPlate.style.top=(top-wrapR.top-1)+"px";
+  bookPlate.style.width=(r.width+4)+"px";
+  bookPlate.style.height=(bot-top+2)+"px";
+  bookPlate.style.display="block";
+}
+function saveBookSeat(){   // the keeper's seat on disk: it survives the card,
+  if(!S.book || S.book.s<0 || S.book.e<=S.book.s) return;   // the app, the
+  var text=$("digest").textContent||"";                     // machine
+  if(S.book.e>text.length) return;
+  try{ localStorage.setItem(digestKey(),
+        JSON.stringify({s:S.book.s, e:S.book.e, w:text.slice(S.book.s,S.book.e),
+                        d:text.length, h:text.slice(0,80)})); }catch(e){}
+}
+function restoreBook(){   // the gold comes home with the digest it was
+  var raw=null;           // planted in - and only with it: the key IS the text
+  try{ raw=localStorage.getItem(digestKey()); }catch(e){}
+  if(!raw) return;
+  var o=null; try{ o=JSON.parse(raw); }catch(e){}
+  var text=$("digest").textContent||"";
+  var bad=!o || typeof o.s!=="number" || typeof o.e!=="number" || !o.w
+        || o.s<0 || o.e<=o.s || o.e>text.length
+        || text.length!==o.d || text.slice(0,(o.h||"").length)!==o.h
+        || text.slice(o.s,o.e)!==o.w;
+  if(bad){ try{ localStorage.removeItem(digestKey()); }catch(e){} return; }
+  var r=rangeOfOffsets(o.s,o.e);
+  if(!r){ try{ localStorage.removeItem(digestKey()); }catch(e){} return; }
+  S.book={s:o.s, e:o.e, w:o.w, range:r};
+  bookPlateFromRect(r.getBoundingClientRect());   // the plate only - nothing
+  starPaint();                                    // scrolls, the star fills
+}
+function dropBook(){    // the gold leaves the screen; the seat on disk stays
+  S.book=null;          // - the same digest's reopen re-stands it
+  bookPlate.style.display="none";
+}
+function clearBook(){   // the star's own hand: the gold AND the seat go
+  dropBook();
+  try{ localStorage.removeItem(digestKey()); }catch(e){}
+}
+function starPaint(){   // the star's three faces: quiet, armed (pulsing,
+  var b=$("bBook");     // waiting for the word), set (gold fill - a keeper
+  document.body.classList.toggle("bm-armed", S.bmArmed);   // stands)
+  if(S.book){ b.classList.add("set"); b.classList.remove("armed");
+    b.textContent="\uE734";
+    b.title="Jump to your bookmark and clear it"; }
+  else if(S.bmArmed){ b.classList.remove("set"); b.classList.add("armed");
+    b.textContent="\uE735";
+    b.title="Bookmark mode - click a word to plant it, click again to cancel"; }
+  else { b.classList.remove("set","armed");
+    b.textContent="\uE735";
+    b.title="Bookmark - click the star, then a word, and your place turns gold"; }
+}
+/* The word under a point: the same resolution the hover uses, folded into
+   one payload the placement plants - a digest-global [s,e) pair, the word
+   itself, and the live range the plate and the jump ride on. */
+function wordRangeAt(x,y){
+  var range=null;
+  if(document.caretRangeFromPoint) range=document.caretRangeFromPoint(x,y);
+  else if(document.caretPositionFromPoint){
+    var pos=document.caretPositionFromPoint(x,y);
+    if(pos){ range=document.createRange(); range.setStart(pos.offsetNode,pos.offset); range.collapse(true); }
+  }
+  if(!range || !range.startContainer || range.startContainer.nodeType!==Node.TEXT_NODE) return null;
+  var tn=range.startContainer, off=range.startOffset, str=tn.nodeValue||"";
+  if(off>=str.length) off=str.length-1;
+  if(off<0) return null;
+  function isWordChar(c){ return c && /\w|[\u00C0-\u024F\u0400-\u04FF\u0600-\u06FF]/.test(c); }
+  if(!isWordChar(str[off])){
+    if(off>0 && isWordChar(str[off-1])) off--;
+    else return null;
+  }
+  var a=off, b=off;
+  while(a>0 && isWordChar(str[a-1])) a--;
+  while(b<str.length && isWordChar(str[b])) b++;
+  if(a>=b) return null;
+  var wr=document.createRange(); wr.setStart(tn,a); wr.setEnd(tn,b);
+  var r=wr.getBoundingClientRect();
+  if(x<r.left-2 || x>r.right+2 || y<r.top-2 || y>r.bottom+2) return null;
+  var s=rangeStartOffset(wr), e=rangeEndOffset(wr);
+  if(s<0 || e<=s) return null;
+  return {rng:wr, rect:r, s:s, e:e, w:str.slice(a,b)};
+}
+function placeBookmark(w){   // the armed click found a word: the gold lands,
+  S.book={s:w.s, e:w.e, w:w.w, range:w.rng};   // the seat saves, the star
+  saveBookSeat();                              // fills, the arm is spent
+  S.bmArmed=false;
+  bookPlate.classList.remove("flash");
+  bookPlateFromRect(w.rect);
+  starPaint();
+  toast("Boom - bookmark saved");
+}
+$("bBook").onclick=function(){
+  if(S.book){
+    // the round trip: scroll the keeper a third of the way down the card,
+    // flash it, clear the seat, and arm the next placement - one click, the
+    // whole cycle, "another one automatically"
+    var dig=$("digest");
+    if(S.book.range){
+      var rr=S.book.range.getBoundingClientRect();
+      var dr=dig.getBoundingClientRect();
+      var target=Math.max(0, rr.top-dr.top+dig.scrollTop-dr.height/3);
+      try{ dig.scrollTo({top:target, behavior:"smooth"}); }catch(e){ try{ dig.scrollTop=target; }catch(e2){} }
+      S.bookFlash=S.book.range;   // the plate rides the scroll for its flash;
+      bookPlate.classList.remove("flash"); void bookPlate.offsetWidth;
+      bookPlate.classList.add("flash");
+    }
+    clearBook();
+    S.bmArmed=true;
+    starPaint();
+    toast("Bookmark cleared - click a word to plant the next");
+    setTimeout(function(){
+      S.bookFlash=null;
+      if(!S.book){ bookPlate.classList.remove("flash"); bookPlate.style.display="none"; }
+    },1250);
+  }else{
+    S.bmArmed=!S.bmArmed;
+    starPaint();
+    toast(S.bmArmed ? "Bookmark mode - click a word to plant it" : "Bookmark mode off");
+  }
+};
+starPaint();
 function onDigestScrollbar(e){   // the scrollbar is a scroll control, not the
   var d=$("digest");             // card's content: dragging it must never take
   if(e.target!==d) return false; // the pin down
@@ -878,6 +1066,16 @@ document.addEventListener("mousedown", function(e){
     e.preventDefault();
     showWordPop(S.selHold.r, S.selHold.word, S.selHold.ctx, S.selHold.rng);
     return;
+  }
+  if(S.bmArmed && e.button===0 && !e.ctrlKey && !S.generating && !S.busy
+     && $("digest").contains(e.target) && !pop.contains(e.target)
+     && !onDigestScrollbar(e)){
+    var bw=wordRangeAt(e.clientX,e.clientY);
+    if(bw){
+      e.preventDefault();          // the click IS the placement: no selection
+      closeWordPop();              // drag under it - and the plain-click pin
+      placeBookmark(bw);           // law below still runs: planting the gold
+    }                              // never protects a standing green
   }
   if(pop.style.display==="flex" && !pop.contains(e.target)) closeWordPop();
   if(S.pin && e.button===0 && !e.ctrlKey && !onDigestScrollbar(e)
@@ -987,12 +1185,12 @@ function updateWordHighlight(e){
     hideWordPlate(); return;
   }
 
-  if(!pinned){                               // a standing pin keeps its own
+  if(!pinned && !S.bmArmed){                 // a standing pin keeps its own
     plate.style.left=(r.left - wrapR.left - 2)+"px";   // rect: the hover must not
-    plate.style.top=(r.top - wrapR.top - 1)+"px";      // walk the green off it
-    plate.style.width=(r.width + 4)+"px";
-    plate.style.height=(r.height + 2)+"px";
-    plate.style.display="block";
+    plate.style.top=(r.top - wrapR.top - 1)+"px";      // walk the green off it -
+    plate.style.width=(r.width + 4)+"px";              // and an armed bookmark
+    plate.style.height=(r.height + 2)+"px";            // keeps the digest clean
+    plate.style.display="block";                       // for the gold to come
   }
 
   // the popup's own ammunition: the word and the sentence it sits in - the
@@ -1025,6 +1223,8 @@ $("digest").addEventListener("scroll", function(){
                                                    // does not, it re-anchors to
                                                    // the text it rides
   if(S.pin && S.pin.range) pinPlateFromRect(S.pin.range.getBoundingClientRect());
+  if(S.book && S.book.range) bookPlateFromRect(S.book.range.getBoundingClientRect());
+  else if(S.bookFlash) bookPlateFromRect(S.bookFlash.getBoundingClientRect());
   requestScrollSave();
 });
 
@@ -1239,9 +1439,11 @@ function handleHostMessage(m){
     // gen) dies HERE, before the new state paints - the saved digest painting
     // through the "Nothing summarized yet" card was exactly this mop missing
     S.gen++; S.generating=false; S.incoming=[]; typeStop(); setBusy(false);
-    closeWordPop(); dropPin();   // a re-init's new subject takes the popup and
-                                 // the standing pin back - the saved seat stays
-                                 // and re-stands below when the digest matches
+    closeWordPop(); dropPin(); dropBook();   // a re-init's new subject takes the
+                                 // popup, the standing pin and the gold keeper
+                                 // back - the saved seats stay and re-stand
+                                 // below when the digest matches
+    S.bmArmed=false; S.bookFlash=null; starPaint();
     overlay("",false);
     invalidatePrefetch();   // a new subject drops the old buffer outright - it
                             // never re-asks one behind the user's back
@@ -1251,6 +1453,9 @@ function handleHostMessage(m){
       S.full=m.digest; S.shown=S.full.length; paint();
       restorePin();   // the saved pin rides the reopen: fold, restart, reboot -
                       // the green comes back over the same words, popup folded
+      restoreBook();  // the keeper rides its own digest's seat: same words,
+                      // gold again, the star filled - one keeper per summary,
+                      // every summary its own keeper
       if(m.digestModel) $("stModel").textContent="Model: "+m.digestModel;
       updateDoneStatus(m.status);
       if(m.digestScroll){
@@ -1306,6 +1511,7 @@ function handleHostMessage(m){
     typeStop();
     paint();
     restorePin();   // a rerun that lands the same words re-stands the saved pin
+    restoreBook();  // and the same words re-stand the gold keeper with it
     setBusy(false);
     emptyState(false,false);
     overlay("",false);
@@ -1362,7 +1568,7 @@ function handleHostMessage(m){
     if(S.gen!==m.gen) return;
     S.generating=false;
     setBusy(false); typeStop(); emptyState(false,false);
-    $("digest").innerHTML=""; closeWordPop(); dropPin();
+    $("digest").innerHTML=""; closeWordPop(); dropPin(); dropBook();
     overlay(m.text||"Summary failed.",true);
     status(m.text ? ("Error: " + m.text) : "Failed");
     break;
@@ -1370,7 +1576,7 @@ function handleHostMessage(m){
   case "stopped":
     if(S.gen!==m.gen) return;
     S.generating=false;
-    paintAll(); restorePin(); setBusy(false); emptyState(false,false);
+    paintAll(); restorePin(); restoreBook(); setBusy(false); emptyState(false,false);
     overlay("",false); status("Stopped");
     break;
 
@@ -1468,9 +1674,11 @@ function startGen(bypass, startOverride){
   var c=curSel();
   S.gen++; S.generating=true; S.full=""; S.shown=0; S.incoming=[];
   S.genStartTime=Date.now();
-  $("digest").innerHTML=""; closeWordPop(); dropPin();   // a new run is a new
-                 // subject: its plate and popup are taken back (the saved seat
-                 // stays - the read-back against the new text decides)
+  $("digest").innerHTML=""; closeWordPop(); dropPin(); dropBook();  // a new run
+                 // is a new subject: its plate, popup and gold keeper are
+                 // taken back (the saved seats stay - the read-back against
+                 // the new text decides)
+  S.bmArmed=false; S.bookFlash=null; starPaint();
   overlay("",false); emptyState(true,true);
   // the model keeps its name while it works - the blank "Model: ..." felt
   // like the window forgot what it was doing
@@ -1498,7 +1706,8 @@ function saveCurrentDigest(){
 $("bStart").onclick=function(){ startGen(false); };
 $("bReset").onclick=function(){
   S.gen++; S.generating=false; S.full=""; S.shown=0; S.incoming=[]; typeStop();
-  $("digest").innerHTML=""; closeWordPop(); dropPin();
+  $("digest").innerHTML=""; closeWordPop(); dropPin(); dropBook();
+  S.bmArmed=false; S.bookFlash=null; starPaint();
   overlay("",false); emptyState(true,false);
   try{ $("digest").scrollTop=0; }catch(e){}
   window.__sumSaveScroll();   // the wiped board also clears the saved seat (C++
