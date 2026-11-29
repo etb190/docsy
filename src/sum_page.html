@@ -181,7 +181,10 @@ body.ctrlhover #digest{cursor:pointer;}
 #digest .md[dir="rtl"] ul,#digest .md[dir="rtl"] ol{padding-right:22px; padding-left:0;}
 #digest .md[dir="rtl"] blockquote{border-left:0; border-right:2px solid var(--line);}
 
-/* Floating Word Hover Plate (DigestWordHighlightAdorner in Avalanche) */
+/* Floating Word Hover Plate (DigestWordHighlightAdorner in Avalanche). The
+   same green rides a pin: Ctrl pins the popup and the plate stands over the
+   pinned word or selection until the popup folds - hover borrows the plate
+   only when no pin is standing. */
 #wordPlate{position:absolute; pointer-events:none; background:var(--platebg);
   border:1px solid var(--plateedge); border-radius:3px; display:none; z-index:10;
   box-sizing:border-box;}
@@ -687,8 +690,14 @@ S.pin=null;            // the popup's payload {word, ctx}: it stands until a cli
                        // outside folds it or Ctrl lands somewhere new
 S.lastHover=null;      // {r, word, ctx} - the word the pointer last rested on
 S.selHold=null;        // {r, word, ctx} - the selection the last mousedown snapshotted
-function hideWordPlate(){ plate.style.display="none"; }   // hover owns the plate,
-                                                          // popup or no popup
+function hideWordPlate(){   // hover owns the plate only while no pin stands:
+  if(pop.style.display==="flex") return;   // a standing pin keeps its green -
+                                           // the plate folds when the popup
+                                           // folds (a plain click anywhere,
+                                           // Esc, a scroll), never under a
+                                           // wandering pointer
+  plate.style.display="none";
+}
 function closeWordPop(){
   pop.style.display="none"; popAns.style.display="none"; popAns.textContent="";
   S.pin=null; plate.style.display="none";
@@ -815,10 +824,18 @@ wireResize("rz-se","se"); wireResize("rz-sw","sw");
 wireResize("grip","se");
 function updateWordHighlight(e){
   if(S.generating){ closeWordPop(); hideWordPlate(); return; }
+  var pinned=pop.style.display==="flex";   // the pin owns the plate: the hover
+                                           // below keeps its ammunition fresh
+                                           // (the Ctrl re-pin reads lastHover)
+                                           // but paints and erases nothing -
+                                           // the green stays on the pinned
+                                           // word or selection, not on
+                                           // wherever the pointer wanders
   var sel=window.getSelection();
   if(sel && !sel.isCollapsed && sel.rangeCount && $("digest").contains(sel.anchorNode)){
-    // the selection is the payload: the plate stands down (the browser's own
-    // highlight shows what is marked) and Ctrl+click offers the popup for it
+    // the selection is the payload: the plate stands down unless a pin is
+    // standing on it (the browser's own highlight shows what is marked, the
+    // pin's green rides above both) and Ctrl offers the popup for it
     hideWordPlate();
     var p=selPayload(sel);
     if(p) S.lastHover=p;
@@ -868,11 +885,13 @@ function updateWordHighlight(e){
     hideWordPlate(); return;
   }
 
-  plate.style.left=(r.left - wrapR.left - 2)+"px";
-  plate.style.top=(r.top - wrapR.top - 1)+"px";
-  plate.style.width=(r.width + 4)+"px";
-  plate.style.height=(r.height + 2)+"px";
-  plate.style.display="block";
+  if(!pinned){                               // a standing pin keeps its own
+    plate.style.left=(r.left - wrapR.left - 2)+"px";   // rect: the hover must not
+    plate.style.top=(r.top - wrapR.top - 1)+"px";      // walk the green off it
+    plate.style.width=(r.width + 4)+"px";
+    plate.style.height=(r.height + 2)+"px";
+    plate.style.display="block";
+  }
 
   // the popup's own ammunition: the word and the sentence it sits in - the
   // Explain answer grounds itself in that sentence, the way the ported
