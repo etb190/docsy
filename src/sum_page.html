@@ -156,7 +156,9 @@ select option{background-color:#242424; color:#e0e0e0;}
 #digest p{text-align:justify; margin:0 0 8px;}
 /* Every chrome button answers the hover with a hand - the word popup's three
    included. And while Ctrl is down the whole digest reads as grabbable: the
-   hand replaces the I-beam, saying click+Ctrl opens the popup here. */
+   hand replaces the I-beam, saying the popup is one press away now - Ctrl
+   alone pins it over the standing selection, Ctrl+click still pins it over a
+   bare word. */
 button{cursor:pointer;}
 body.ctrlhover #digest{cursor:pointer;}
 #digest h1,#digest h2,#digest h3{color:var(--primary); font-weight:600; margin:10px 0 4px;}
@@ -735,10 +737,24 @@ function selPayload(sel){
 }
 window.addEventListener("keydown", function(e){
   if(e.key==="Escape"){ closeWordPop(); return; }
-  if(e.key==="Control")
+  if(e.key==="Control"){
     document.body.classList.add("ctrlhover");    // the hand: Ctrl makes the digest
-                                                 // read as grabbable - the popup
-                                                 // itself waits for Ctrl+click
+                                                 // read as grabbable - and with a
+                                                 // live selection standing, Ctrl
+                                                 // alone pins the popup on it, no
+                                                 // click asked for
+    if(!e.repeat && !S.generating && !S.busy
+       && !(e.target&&e.target.tagName&&(e.target.tagName==="INPUT"
+            ||e.target.tagName==="SELECT"||e.target.tagName==="TEXTAREA"))){
+      var p=selPayload(window.getSelection());   // the LIVE selection only: a click
+                                                 // has collapsed any dead one, and
+                                                 // selHold's stale snapshot must not
+                                                 // resurrect text the user moved off
+      if(p && !(pop.style.display==="flex" && S.pin && S.pin.word===p.word))
+        showWordPop(p.r, p.word, p.ctx);         // already standing on this pin:
+                                                 // keep it, and any answer in flight
+    }
+  }
 });
 window.addEventListener("keyup", function(e){
   if(e.key==="Control") document.body.classList.remove("ctrlhover");
