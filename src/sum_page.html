@@ -183,8 +183,10 @@ body.ctrlhover #digest{cursor:pointer;}
 
 /* Floating Word Hover Plate (DigestWordHighlightAdorner in Avalanche). The
    same green rides a pin: Ctrl pins the popup and the plate stands over the
-   pinned word or selection until the popup folds - hover borrows the plate
-   only when no pin is standing. */
+   pinned word or selection through everything short of the user's own plain
+   click on the card's content or a new highlight - popup folds, Esc, the
+   card closing, an app restart, even a reboot (the pin rides localStorage).
+   Hover borrows the plate only when no pin is standing. */
 #wordPlate{position:absolute; pointer-events:none; background:var(--platebg);
   border:1px solid var(--plateedge); border-radius:3px; display:none; z-index:10;
   box-sizing:border-box;}
@@ -686,25 +688,117 @@ function paintAll(){
 
 /* ---- Digest Word Hover Plate (DigestWordHighlightAdorner) + the word popup ---- */
 var plate=$("wordPlate"), pop=$("wordPop"), popAns=$("wordAns");
-S.pin=null;            // the popup's payload {word, ctx}: it stands until a click
-                       // outside folds it or Ctrl lands somewhere new
-S.lastHover=null;      // {r, word, ctx} - the word the pointer last rested on
-S.selHold=null;        // {r, word, ctx} - the selection the last mousedown snapshotted
+S.pin=null;            // the pinned payload {word, ctx, range, s, e}: it stands
+                       // until the user's own plain click on the card's
+                       // content or a new highlight - folds, Esc, the card
+                       // closing, restarts and reboots all leave it standing
+S.lastHover=null;      // {r, word, ctx, rng} - the word the pointer last rested on
+S.selHold=null;        // {r, word, ctx, rng} - the selection the last mousedown snapshotted
 function hideWordPlate(){   // hover owns the plate only while no pin stands:
-  if(pop.style.display==="flex") return;   // a standing pin keeps its green -
-                                           // the plate folds when the popup
-                                           // folds (a plain click anywhere,
-                                           // Esc, a scroll), never under a
-                                           // wandering pointer
+  if(S.pin) return;         // a standing pin keeps its green through a popup
+                            // fold, Esc, the card closing, even a restart -
+                            // it dies under a plain click on the card's
+                            // content or a new highlight, never under a
+                            // wandering pointer
   plate.style.display="none";
 }
-function closeWordPop(){
+function closeWordPop(){    // the popup folds; the pin and its green do not
   pop.style.display="none"; popAns.style.display="none"; popAns.textContent="";
-  S.pin=null; plate.style.display="none";
 }
-function showWordPop(r, word, ctx){
-  S.pin={word:word, ctx:ctx};   // the pin carries its own context: the hover keeps
-                                // wandering, the answer must not follow it
+function dropPin(){         // the pin leaves the SCREEN - memory and plate;
+  S.pin=null;               // the saved seat in localStorage stays, so a
+  plate.style.display="none";   // reopen of the same digest re-stands the green
+}
+function clearPin(){        // the user's own plain click: the pin leaves the
+  dropPin();                // screen AND the saved seat - nothing rides it out
+  try{ localStorage.removeItem("summary.pin"); }catch(e){}
+}
+/* The pin's coordinates in the digest's own text: Range.toString up to each
+   boundary aggregates text nodes the same way textContent does, so a saved
+   offset reads back true no matter which nodes the markdown renderer split
+   the words across - and the read-back validates before it paints. */
+function rangeStartOffset(rng){
+  var pre=document.createRange(); pre.selectNodeContents($("digest"));
+  try{ pre.setEnd(rng.startContainer, rng.startOffset); }catch(e){ return -1; }
+  return pre.toString().length;
+}
+function rangeEndOffset(rng){
+  var pre=document.createRange(); pre.selectNodeContents($("digest"));
+  try{ pre.setEnd(rng.endContainer, rng.endOffset); }catch(e){ return -1; }
+  return pre.toString().length;
+}
+function rangeOfOffsets(s, e){   // the way back: a DOM range for [s,e) of the
+  var w=document.createTreeWalker($("digest"), NodeFilter.SHOW_TEXT, null);
+  var n, acc=0, a=null, ao=0, b=null, bo=0;
+  while((n=w.nextNode())){
+    var L=n.nodeValue.length;
+    if(!a && s<acc+L){ a=n; ao=s-acc; }
+    if(a && e<=acc+L){ b=n; bo=e-acc; break; }
+    acc+=L;
+  }
+  if(!a||!b) return null;
+  var r=document.createRange();
+  try{ r.setStart(a,ao); r.setEnd(b,bo); }catch(err){ return null; }
+  return r.collapsed?null:r;
+}
+function sentenceCtx(text, s, e){   // the sentence around [s,e): the same
+  var a=s, b=e, g=0;                // extraction the hover uses, over the full
+  while(a>0 && g++<400 && !/[.!?\u3002\uff01\uff1f]/.test(text[a-1])) a--;  // text
+  g=0;
+  while(b<text.length && g++<400 && !/[.!?\u3002\uff01\uff1f]/.test(text[b])) b++;
+  var c=text.slice(a,b).trim();
+  return c.length>300?c.slice(0,300):c;
+}
+function savePin(){   // the pin's seat on disk: it survives the card closing,
+  if(!S.pin || !S.pin.range || S.pin.s<0 || S.pin.e<=S.pin.s) return;  // the app,
+  var text=$("digest").textContent||"";                               // the machine
+  if(S.pin.e>text.length) return;
+  try{ localStorage.setItem("summary.pin",
+        JSON.stringify({s:S.pin.s, e:S.pin.e, w:text.slice(S.pin.s,S.pin.e),
+                        d:text.length, h:text.slice(0,80)})); }catch(e){}
+}
+function restorePin(){   // the green comes back with the digest it pinned:
+  var raw=null;          // a fold, a restart or a reboot re-stands it here
+  try{ raw=localStorage.getItem("summary.pin"); }catch(e){}
+  if(!raw) return;
+  var o=null; try{ o=JSON.parse(raw); }catch(e){}
+  var text=$("digest").textContent||"";
+  var bad=!o || typeof o.s!=="number" || typeof o.e!=="number" || !o.w
+        || o.s<0 || o.e<=o.s || o.e>text.length
+        || text.length!==o.d || text.slice(0,(o.h||"").length)!==o.h
+        || text.slice(o.s,o.e)!==o.w;
+  if(bad){ try{ localStorage.removeItem("summary.pin"); }catch(e){} return; }
+  var r=rangeOfOffsets(o.s,o.e);
+  var word=o.w.replace(/\s+/g," ").trim();
+  if(!r || !word){ try{ localStorage.removeItem("summary.pin"); }catch(e){} return; }
+  S.pin={word:word.length>1500?word.slice(0,1500):word,
+         ctx:sentenceCtx(text,o.s,o.e), range:r, s:o.s, e:o.e};
+  pinPlateFromRect(r.getBoundingClientRect());   // the plate only - the popup
+}                                                // stays folded
+function pinPlateFromRect(r){   // the plate marks the pin's VISIBLE slice: a
+  var wrapR=$("digestWrap").getBoundingClientRect();   // tall selection's union
+  var dig=$("digest").getBoundingClientRect();         // box can start above the
+  var top=Math.max(r.top, dig.top), bot=Math.min(r.bottom, dig.bottom);  // viewport
+  if(bot<top) bot=top;                           // and end below it
+  plate.style.left=(r.left-wrapR.left-2)+"px";
+  plate.style.top=(top-wrapR.top-1)+"px";
+  plate.style.width=(r.width+4)+"px";
+  plate.style.height=(bot-top+2)+"px";
+  plate.style.display="block";
+}
+function onDigestScrollbar(e){   // the scrollbar is a scroll control, not the
+  var d=$("digest");             // card's content: dragging it must never take
+  if(e.target!==d) return false; // the pin down
+  var rect=d.getBoundingClientRect();
+  var sx=rect.width-d.clientWidth, sy=rect.height-d.clientHeight;
+  return (sx>0 && rect.right-e.clientX<=sx+2) || (sy>0 && rect.bottom-e.clientY<=sy+2);
+}
+function showWordPop(r, word, ctx, rng){
+  var s=rng?rangeStartOffset(rng):-1, en=rng?rangeEndOffset(rng):-1;
+  S.pin={word:word, ctx:ctx,   // the pin carries its own context: the hover keeps
+         range:rng||null,      // wandering, the answer must not follow it - and
+         s:(s>=0&&en>s)?s:-1,  // its coordinates in the digest's text ride along
+         e:(s>=0&&en>s)?en:-1};
   var wrapR=$("digestWrap").getBoundingClientRect();
   var dig=$("digest").getBoundingClientRect();
   // the anchor clamps to the VISIBLE slice of the word or selection: a tall
@@ -725,11 +819,8 @@ function showWordPop(r, word, ctx){
                               Math.max(4, wrapR.height-ph-4))+"px";  // below,
                                                                     // kept inside
   popAns.style.display="none"; popAns.textContent="";
-  plate.style.left=(r.left-wrapR.left-2)+"px";     // the plate marks the pin's
-  plate.style.top=(top-wrapR.top-1)+"px";          // visible slice, word or
-  plate.style.width=(r.width+4)+"px";              // selection alike
-  plate.style.height=(bot-top+2)+"px";
-  plate.style.display="block";
+  pinPlateFromRect(r);   // the plate marks the pin's visible slice, word or
+  savePin();             // selection alike - and the seat is saved
 }
 /* The whole selection is a payload too: a live digest selection stands in for
    the hovered word, and Ctrl+click opens the popup for every word the user
@@ -740,10 +831,11 @@ function selPayload(sel){
   var t=(sel.toString()||"").replace(/\s+/g," ").trim();
   if(!t) return null;
   if(t.length>1500) t=t.slice(0,1500);
-  var r=sel.getRangeAt(0).getBoundingClientRect();
+  var rg=sel.getRangeAt(0), r=rg.getBoundingClientRect();
   return {r:{left:r.left,top:r.top,bottom:r.bottom,right:r.right,width:r.width,height:r.height},
-          word:t, ctx:t.length>1200?t.slice(0,1200):t};
-}
+          word:t, ctx:t.length>1200?t.slice(0,1200):t,
+          rng:rg.cloneRange()};   // the live range: the pin's text coordinates
+}                                 // and its scroll re-anchor ride on it
 window.addEventListener("keydown", function(e){
   if(e.key==="Escape"){ closeWordPop(); return; }
   if(e.key==="Control"){
@@ -760,7 +852,7 @@ window.addEventListener("keydown", function(e){
                                                  // selHold's stale snapshot must not
                                                  // resurrect text the user moved off
       if(p && !(pop.style.display==="flex" && S.pin && S.pin.word===p.word))
-        showWordPop(p.r, p.word, p.ctx);         // already standing on this pin:
+        showWordPop(p.r, p.word, p.ctx, p.rng);  // already standing on this pin:
                                                  // keep it, and any answer in flight
     }
   }
@@ -769,22 +861,32 @@ window.addEventListener("keyup", function(e){
   if(e.key==="Control") document.body.classList.remove("ctrlhover");
 });
 window.addEventListener("blur", function(){ document.body.classList.remove("ctrlhover"); });
-/* A mousedown outside the popup cancels it - the pin and the plate go with
-   it (Esc already did this; now any click does). The same mousedown
-   snapshots a live digest selection BEFORE the browser collapses it under
-   the click. And Ctrl+click on a live selection pins the popup RIGHT HERE,
-   refusing the default so the selection stays highlighted, standing in for
-   the plate on the whole pin - the click-time path missed it under
-   WebView2's collapse timing. */
+/* A mousedown outside the popup folds it - the popup only: the pin and its
+   green survive every fold now, and the ONLY mouse gesture that takes them
+   down is a plain left click on the card's own content. Controls, the close
+   chip (closing the card keeps the pin - it re-stands on reopen), the word
+   popup itself, the resize chrome and the scrollbar all hold their peace.
+   The same mousedown snapshots a live digest selection BEFORE the browser
+   collapses it under the click. And Ctrl+click on a live selection pins the
+   popup RIGHT HERE, refusing the default so the selection stays highlighted,
+   standing in for the plate on the whole pin - the click-time path missed it
+   under WebView2's collapse timing. */
 document.addEventListener("mousedown", function(e){
   S.selHold=selPayload(window.getSelection());
   if(e.ctrlKey && S.selHold && $("digest").contains(e.target)
      && !pop.contains(e.target) && !S.generating && !S.busy){
     e.preventDefault();
-    showWordPop(S.selHold.r, S.selHold.word, S.selHold.ctx);
+    showWordPop(S.selHold.r, S.selHold.word, S.selHold.ctx, S.selHold.rng);
     return;
   }
   if(pop.style.display==="flex" && !pop.contains(e.target)) closeWordPop();
+  if(S.pin && e.button===0 && !e.ctrlKey && !onDigestScrollbar(e)
+     && !(e.target&&e.target.closest
+          && e.target.closest("button,select,input,#wordPop,.rz,#grip,"
+                            +"#titlebar,#nav,#rangeWrap,#chipsWeb,#rule,"
+                            +"#statusRow,.sw-wrap"))){
+    clearPin();   // a plain click on the card's own content: the one mouse
+  }               // gesture that takes the pin and its green down
 });
 function wordAct(act){
   if(!S.pin) return;
@@ -824,13 +926,13 @@ wireResize("rz-se","se"); wireResize("rz-sw","sw");
 wireResize("grip","se");
 function updateWordHighlight(e){
   if(S.generating){ closeWordPop(); hideWordPlate(); return; }
-  var pinned=pop.style.display==="flex";   // the pin owns the plate: the hover
-                                           // below keeps its ammunition fresh
-                                           // (the Ctrl re-pin reads lastHover)
-                                           // but paints and erases nothing -
-                                           // the green stays on the pinned
-                                           // word or selection, not on
-                                           // wherever the pointer wanders
+  var pinned=!!S.pin;                      // the pin owns the plate - popup
+                                           // standing or folded, the green
+                                           // stays on the pinned word or
+                                           // selection, not on wherever the
+                                           // pointer wanders (the hover below
+                                           // keeps its ammunition fresh: the
+                                           // Ctrl re-pin reads lastHover)
   var sel=window.getSelection();
   if(sel && !sel.isCollapsed && sel.rangeCount && $("digest").contains(sel.anchorNode)){
     // the selection is the payload: the plate stands down unless a pin is
@@ -903,7 +1005,7 @@ function updateWordHighlight(e){
   var ctx=str.slice(sA,sB).trim();
   if(ctx.length>300) ctx=ctx.slice(0,300);
   S.lastHover={r:{left:r.left,top:r.top,bottom:r.bottom,right:r.right,width:r.width,height:r.height},
-               word:str.slice(wStart,wEnd), ctx:ctx};
+               word:str.slice(wStart,wEnd), ctx:ctx, rng:wordRange};
 }
 $("digest").addEventListener("mousemove", updateWordHighlight);
 $("digest").addEventListener("click", function(e){
@@ -912,11 +1014,19 @@ $("digest").addEventListener("click", function(e){
   // collapsed it - and it moves wherever Ctrl lands next
   if(e.ctrlKey && !S.generating && !S.busy){
     var p=S.selHold||S.lastHover;
-    if(p) showWordPop(p.r, p.word, p.ctx);
+    if(p) showWordPop(p.r, p.word, p.ctx, p.rng);
   }
 });
 $("digest").addEventListener("mouseleave", hideWordPlate);
-$("digest").addEventListener("scroll", function(){ closeWordPop(); requestScrollSave(); });
+$("digest").addEventListener("scroll", function(){
+  if(pop.style.display==="flex") closeWordPop();   // the popup is anchored to
+                                                   // the viewport: it folds on
+                                                   // a scroll - the pin's green
+                                                   // does not, it re-anchors to
+                                                   // the text it rides
+  if(S.pin && S.pin.range) pinPlateFromRect(S.pin.range.getBoundingClientRect());
+  requestScrollSave();
+});
 
 /* ---- Card States & Nav ---- */
 function emptyState(idle, busy){
@@ -1129,7 +1239,9 @@ function handleHostMessage(m){
     // gen) dies HERE, before the new state paints - the saved digest painting
     // through the "Nothing summarized yet" card was exactly this mop missing
     S.gen++; S.generating=false; S.incoming=[]; typeStop(); setBusy(false);
-    closeWordPop();   // a re-init's new subject takes its plate and popup back
+    closeWordPop(); dropPin();   // a re-init's new subject takes the popup and
+                                 // the standing pin back - the saved seat stays
+                                 // and re-stands below when the digest matches
     overlay("",false);
     invalidatePrefetch();   // a new subject drops the old buffer outright - it
                             // never re-asks one behind the user's back
@@ -1137,6 +1249,8 @@ function handleHostMessage(m){
     if(m.digest){
       emptyState(false,false);   // the empty card folds before the digest paints
       S.full=m.digest; S.shown=S.full.length; paint();
+      restorePin();   // the saved pin rides the reopen: fold, restart, reboot -
+                      // the green comes back over the same words, popup folded
       if(m.digestModel) $("stModel").textContent="Model: "+m.digestModel;
       updateDoneStatus(m.status);
       if(m.digestScroll){
@@ -1191,6 +1305,7 @@ function handleHostMessage(m){
     S.shown=S.full.length;
     typeStop();
     paint();
+    restorePin();   // a rerun that lands the same words re-stands the saved pin
     setBusy(false);
     emptyState(false,false);
     overlay("",false);
@@ -1247,7 +1362,7 @@ function handleHostMessage(m){
     if(S.gen!==m.gen) return;
     S.generating=false;
     setBusy(false); typeStop(); emptyState(false,false);
-    $("digest").innerHTML="";
+    $("digest").innerHTML=""; closeWordPop(); dropPin();
     overlay(m.text||"Summary failed.",true);
     status(m.text ? ("Error: " + m.text) : "Failed");
     break;
@@ -1255,7 +1370,7 @@ function handleHostMessage(m){
   case "stopped":
     if(S.gen!==m.gen) return;
     S.generating=false;
-    paintAll(); setBusy(false); emptyState(false,false);
+    paintAll(); restorePin(); setBusy(false); emptyState(false,false);
     overlay("",false); status("Stopped");
     break;
 
@@ -1353,7 +1468,10 @@ function startGen(bypass, startOverride){
   var c=curSel();
   S.gen++; S.generating=true; S.full=""; S.shown=0; S.incoming=[];
   S.genStartTime=Date.now();
-  $("digest").innerHTML=""; overlay("",false); emptyState(true,true);
+  $("digest").innerHTML=""; closeWordPop(); dropPin();   // a new run is a new
+                 // subject: its plate and popup are taken back (the saved seat
+                 // stays - the read-back against the new text decides)
+  overlay("",false); emptyState(true,true);
   // the model keeps its name while it works - the blank "Model: ..." felt
   // like the window forgot what it was doing
   $("stModel").textContent=S.model?("Model: "+S.model):"";
@@ -1380,7 +1498,8 @@ function saveCurrentDigest(){
 $("bStart").onclick=function(){ startGen(false); };
 $("bReset").onclick=function(){
   S.gen++; S.generating=false; S.full=""; S.shown=0; S.incoming=[]; typeStop();
-  $("digest").innerHTML=""; overlay("",false); emptyState(true,false);
+  $("digest").innerHTML=""; closeWordPop(); dropPin();
+  overlay("",false); emptyState(true,false);
   try{ $("digest").scrollTop=0; }catch(e){}
   window.__sumSaveScroll();   // the wiped board also clears the saved seat (C++
                               // wipes the digest row and its cache entry)
