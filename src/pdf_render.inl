@@ -937,6 +937,27 @@ static winrt::Windows::Media::Ocr::OcrEngine OcrEngineGet() {
     }
     return s_ocr;
 }
+// The engine for a NAMED language: Windows OCR reads only the language its
+// pack was built for, and the profile's first language read an Arabic page
+// into Latin soup and bullets - the exact "OCR is broken" the summary then
+// quoted word for word. One engine per tag, created on demand; a tag whose
+// pack is not installed falls back to the profile's own engine rather than
+// to no OCR at all (the pumps' soup gate decides what the result is worth).
+static winrt::Windows::Media::Ocr::OcrEngine OcrEngineGetFor(const std::wstring& tag) {
+    static std::map<std::wstring, winrt::Windows::Media::Ocr::OcrEngine> s_byTag;
+    if (tag.empty()) return OcrEngineGet();
+    auto it = s_byTag.find(tag);
+    if (it != s_byTag.end()) return it->second;
+    winrt::Windows::Media::Ocr::OcrEngine eng{ nullptr };
+    try {
+        eng = winrt::Windows::Media::Ocr::OcrEngine::TryCreateFromLanguage(
+            winrt::Windows::Globalization::Language(tag));
+    } catch (...) {   // a malformed tag never kills the caller
+    }
+    if (!eng) eng = OcrEngineGet();   // the pack is not installed: the profile's
+    s_byTag[tag] = eng;               // engine keeps the old behavior alive
+    return eng;
+}
 // The text cache's LRU tail: drop the stalest page's geometry past 256 entries
 // (a 2,000-cell page is ~100KB, so 256 pages ride comfortably under 30MB).
 // TtFor and the AI pumps' async arrivals both store through here.

@@ -20,6 +20,7 @@
 // ---------------------------------------------------------------------------
 #define DOCSY_PDFTEXT_TEST
 #include "pdf_text.inl"
+#include "txt_types.h"   // the soup gate the app's pumps run against this engine
 
 #include <cstdio>
 #include <string>
@@ -373,6 +374,76 @@ int main(int argc, char** argv) {
         back.push_back(mk(L"b", 194.0, 199.5, 11));          // starts behind by 11.5pt
         pdftext::GroupWords(back);
         Expect(back[0].word != back[1].word, "a backtrack past 0.5 em breaks");
+    }
+
+    printf("- soup gate (TxtSoupIs / TxtScriptPermille, txt_types.h)\n");
+    {
+        // The silent failure the gate exists for: soup_winansi.pdf's font has
+        // no ToUnicode, so the extractor lawfully falls back to the encoding -
+        // and the Arabic producer's bytes arrive as CP1252 letters and marks.
+        // Every char is valid Unicode; the U+FFFD counter stays at zero.
+        TestFile(dir, "soup_winansi.pdf",
+                 L"I-E-\u2022-\u2022.IA e.u\u00C0\u2022\u00E8 87.81.85.90 "
+                 L"2\u00B0-4.4 js-4. 4.1.4 "
+                 L"\u00C0\u00C5\u00C8\u00C9\u00C5\u00C0\u00D6\u00C3\u00C8\u00C5\u00C0\u00C8 "
+                 L"\u00C5.\u00C8.\u00C9 \u00D6\u201A.\u00C3\u201E \u00C3\u00C9\u00C5",
+                 "a ToUnicode-less font decodes through its encoding: the soup is "
+                 "valid Unicode, exactly what the summary quoted");
+        // the gate must catch the SAME letters the crawler just produced
+        auto soupPage = [&](const std::wstring& t) {
+            TxtPage pt;
+            TxtCell c; c.text = t;
+            pt.cells.push_back(std::move(c));
+            return pt;
+        };
+        FILE* sf = fopen((dir + "/soup_winansi.pdf").c_str(), "rb");
+        Expect(sf != nullptr, "open soup_winansi.pdf for the gate walk");
+        if (sf) {
+            std::vector<uint8_t> bytes;
+            uint8_t buf[65536]; size_t got;
+            while ((got = fread(buf, 1, sizeof buf, sf)) > 0) bytes.insert(bytes.end(), buf, buf + got);
+            fclose(sf);
+            pdftext::Session s;
+            bool opened = s.Open(std::move(bytes));
+            Expect(opened, "the soup file parses");
+            if (opened && !s.pages.empty()) {
+                TxtPage pt;
+                TxtCell c; c.text = PageTextOf(s, 0);   // the text kept for the ratio below
+                pt.cells.push_back(c);
+                Expect(TxtSoupIs(pt, "English", false), "the crawler's own soup trips the marks gate (any ask)");
+                Expect(TxtSoupIs(pt, "Arabic", false), "the soup trips the marks gate under an Arabic ask");
+                Expect(TxtScriptPermille(c.text, "Arabic") == 0, "the soup names no Arabic at all");
+            }
+        }
+        // real Arabic prose: never soup, script ratio a full thousand
+        TxtPage arabic = soupPage(L"\u0627\u0644\u0645\u0627\u0631\u0629 \u0647\u0630\u0627 \u0646\u0635 \u0639\u0631\u0628\u064A \u062D\u0642\u064A\u0642\u064A \u0645\u0643\u062A\u0648\u0628 \u0628\u0627\u0644\u0644\u063A\u0629 \u0627\u0644\u0639\u0631\u0628\u064A\u0629 \u0627\u0644\u0641\u0635\u062D\u0649 \u0648\u0647\u0648 \u0646\u0635 \u0642\u0627\u0646\u0648\u0646\u064A \u0645\u0646 \u0627\u0644\u0645\u0644\u0643 \u0648\u0627\u0644\u0623\u0633\u0631\u0629 \u0627\u0644\u0645\u063A\u0631\u0628\u064A\u0629");
+        Expect(!TxtSoupIs(arabic, "Arabic", false), "real Arabic prose stays out of the gate");
+        Expect(TxtScriptPermille(TxtCellsText(arabic.cells), "Arabic") == 1000,
+               "real Arabic scores a full thousand on the Arabic ask");
+        Expect(TxtScriptPermille(TxtCellsText(arabic.cells), "Russian") == 0,
+               "real Arabic scores zero on a Russian ask");
+        // real English prose: punctuation a fraction of the letters
+        TxtPage english = soupPage(L"The quick brown fox jumps over the lazy dog near the river bank and the parliament of the kingdom ratified the family code of the realm");
+        Expect(!TxtSoupIs(english, "English", false), "real English prose stays out of the gate");
+        // accented high-Latin domination (Arabic bytes as CP1252, no marks): the
+        // second trigger - real French/German accents never reach seventy percent
+        TxtPage latin1 = soupPage(L"\u00C0\u00C5\u00C8\u00C9\u00C5\u00C0\u00D6\u00C3\u00C8\u00C5\u00C0\u00C8\u00C0\u00C5\u00C8\u00C9\u00C5\u00C0\u00D6\u00C3\u00C8\u00C5\u00C0\u00C8\u00C0\u00C5\u00C8\u00C9\u00C5\u00C0\u00D6");
+        Expect(TxtSoupIs(latin1, "English", false), "high-Latin dominated letters trip the CP1252 gate");
+        TxtPage french = soupPage(L"Les cat\u00E9gories de l'\u00E9cole ont \u00E9t\u00E9 r\u00E9unies dans le r\u00E9sum\u00E9 officiel de la r\u00E9publique et l'assembl\u00E9e a adopt\u00E9 le texte");
+        Expect(!TxtSoupIs(french, "French", false), "real accented French stays out of the gate");
+        // the ask's script trigger: an Arabic document vouching for itself turns
+        // a page that names no Arabic into soup; a Latin page the OCR road later
+        // re-judges (the flight must read the ask's script BETTER, and it reads
+        // zero there too, so the Latin letters stand)
+        TxtPage latinpage = soupPage(L"The constitutional references of the royal decree are listed here with their dates and their journals of the kingdom");
+        Expect(TxtSoupIs(latinpage, "Arabic", true),
+               "a Latin page under an Arabic ask trips only when the document vouches Arabic");
+        Expect(!TxtSoupIs(latinpage, "Arabic", false),
+               "without the document's vouch the Latin page stands (could be a real Latin book)");
+        // too small a sample: a title says nothing about the page
+        TxtPage title = soupPage(L"\u0627\u0644\u0645\u0643 \u0627\u0644\u062D\u0642");
+        Expect(!TxtSoupIs(title, "Arabic", false), "under 24 letters the gate refuses to judge");
+        Expect(TxtScriptPermille(L"", "Arabic") == -1, "no letters answers -1, not zero");
     }
 
     printf("%d checks, %d failed\n", g_total, g_failed);

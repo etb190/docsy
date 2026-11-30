@@ -154,6 +154,50 @@ static int AiLetters(const std::wstring& s) {
 // async completion. The pump parks, the message loop breathes, and the
 // arrivals re-kick whoever was waiting. One page in flight at a time - both
 // pumps park on the same flight.
+// The flight carries the ASK's language now: Windows' OCR engine reads only
+// the language its pack was built for, and the profile's first language read
+// Arabic pages into Latin soup - the language the summary card named rides
+// the flight so the engine opens for IT (AiOcrTag below maps the card's
+// names to the packs' BCP-47 tags).
+// The range job lives above the flight (the arrival reads its Arabic-seen
+// signal when the soup gate weighs the flight's cells against the engine's
+// own letters).
+struct AiRangeJob {
+    bool active = false;
+    std::wstring path;
+    int first = 0, last = 0, cur = 0;
+    std::wstring text;
+    int what = 0;                        // 0 summary, 1 notes, 2 beaker, 3 buffer
+    unsigned long long gen = 0;
+    int words = 1000;
+    std::string lang = "English", genre = "nonfiction_classic";
+    bool bypass = false;
+    bool sawArabic = false;              // a page of the range carried real Arabic:
+                                         // the document vouches for its own script,
+                                         // and pages that name none are soup
+    std::set<int> soupTried;             // pages the soup gate already sent to OCR:
+                                         // one flight each per run - a flight that
+                                         // comes back empty leaves the soup standing
+                                         // (digits and structure beat nothing), so a
+                                         // missing pack can never loop the pump
+};
+static AiRangeJob g_range;
+
+// The summary card's language names to the OCR packs' BCP-47 tags: "" rides
+// the profile's own engine (the index's flights carry no ask).
+static std::wstring AiOcrTag(const std::string& lang) {
+    if (lang == "Arabic") return L"ar";
+    if (lang == "French") return L"fr";
+    if (lang == "Spanish") return L"es";
+    if (lang == "Italian") return L"it";
+    if (lang == "German") return L"de";
+    if (lang == "Chinese") return L"zh-Hans";
+    if (lang == "Japanese") return L"ja";
+    if (lang == "Russian") return L"ru";
+    if (lang == "Portuguese") return L"pt";
+    if (lang == "English") return L"en";
+    return L"";
+}
 struct AiOcrFlight {
     bool busy = false;
     std::wstring path;
@@ -163,14 +207,18 @@ struct AiOcrFlight {
     int ow = 0, oh = 0;                  // the raster the flight asked for - the
                                          // payload's boxes are native to it
     DWORD born = 0;
+    std::string lang;                    // the ask's own name ("Arabic") - the
+                                         // arrival's soup gate scores against it
+    std::wstring tag;                    // its BCP-47 tag ("ar") - the engine the
+                                         // recognition opens for
 };
 static AiOcrFlight g_ocrFlight;
 static void AiOcrArrive(AiOcrPayload* pl);   // lands on the UI thread (WM_APP + 72);
                                              // defined below, beside the pumps it re-kicks
 
-static bool AiOcrPrewarm(DocState& D, int pageIdx) {
+static bool AiOcrPrewarm(DocState& D, int pageIdx, const std::string& lang = std::string()) {
     if (g_ocrFlight.busy) return true;      // a page is already flying: the caller parks
-    auto eng = OcrEngineGet();
+    auto eng = OcrEngineGetFor(AiOcrTag(lang));
     if (!eng || !D.n || pageIdx < 0 || pageIdx >= D.n) return false;
     if (!D.id || !D.doc) return false;      // no render seat to ride (never for a
                                             // live document; the guard keeps the
@@ -184,6 +232,8 @@ static bool AiOcrPrewarm(DocState& D, int pageIdx) {
     g_ocrFlight.docId = D.id;
     g_ocrFlight.page = pageIdx;
     g_ocrFlight.ow = ow; g_ocrFlight.oh = oh;
+    g_ocrFlight.lang = lang;
+    g_ocrFlight.tag = AiOcrTag(lang);
     g_ocrFlight.born = GetTickCount();
     RqEnqueue(D, pageIdx, RJ_OCR, ow, oh, rot, flip);   // the render rides the
                         // worker's queue like every other raster; the drain
@@ -199,18 +249,8 @@ static void AiOcrFlightArrive(int docId, int page,
                              // defined below, beside AiOcrArrive and the pumps it re-kicks
 
 // ---- the range extraction pump (one OCR page per tick) ----
-struct AiRangeJob {
-    bool active = false;
-    std::wstring path;
-    int first = 0, last = 0, cur = 0;
-    std::wstring text;
-    int what = 0;                        // 0 summary, 1 notes, 2 beaker, 3 buffer
-    unsigned long long gen = 0;
-    int words = 1000;
-    std::string lang = "English", genre = "nonfiction_classic";
-    bool bypass = false;
-};
-static AiRangeJob g_range;
+// (AiRangeJob and g_range live above the OCR flight - the arrival reads the
+// job's Arabic-seen signal for the soup gate.)
 
 // The drain landed the flight's raster: the recognition starts HERE - one
 // async call, never a wait - and the boxes ride home on WM_APP + 72 exactly
@@ -242,7 +282,7 @@ static void AiOcrFlightArrive(int docId, int page,
     }
     pl->ok = true;
     try {
-        auto op = OcrEngineGet().RecognizeAsync(soft);
+        auto op = OcrEngineGetFor(g_ocrFlight.tag).RecognizeAsync(soft);
         op.Completed([pl](auto&& async, auto&&) {
             try {
                 auto res = async.GetResults();
@@ -289,6 +329,20 @@ static void AiOcrArrive(AiOcrPayload* pl) {
         // shell, so the summary and the index read the page it really has.
         bool native = false;
         try { native = TtNativeBuild(D, page, pt); } catch (...) { native = false; }
+        if (native && ok && !cells.empty()
+            && TxtSoupIs(pt, g_ocrFlight.lang, g_range.sawArabic)) {
+            // the native letters are soup (a font without a usable ToUnicode
+            // map, its bytes falling through the encoding into accented Latin
+            // and bullets no gate sees): the flight takes the page only when
+            // it reads the ask's script BETTER than the soup did. A real
+            // Arabic page of OCR beats soup every time; a genuine Latin page
+            // under an Arabic ask keeps its own letters (the flight reads
+            // Arabic at zero there too); a missing pack's empty-handed soup
+            // keeps the page's own digits and structure rather than nothing.
+            int natPm = TxtScriptPermille(TxtCellsText(pt.cells), g_ocrFlight.lang);
+            int ocrPm = TxtScriptPermille(TxtCellsText(cells), g_ocrFlight.lang);
+            if (ocrPm > natPm || (natPm < 0 && ocrPm < 0)) native = false;
+        }
         if (native) {
             TtLines(pt);        // TtLines sorts every RTL line into reading order itself
         } else if (ok) {
@@ -336,6 +390,8 @@ static void AiRangeStart(const std::wstring& path, int first, int last, int what
     g_range.text.clear();
     g_range.what = what;
     g_range.gen = gen;
+    g_range.sawArabic = false;   // the new run's document vouches for itself again
+    g_range.soupTried.clear();   // and every page gets its one OCR retry
     SetTimer(g.main, 4714, 30, nullptr);   // the tick itself re-cadences: its
                                            // idle tail scales with what the
                                            // pages actually cost (see AiRangeTick)
@@ -374,8 +430,32 @@ static void AiRangeTick() {
             TxtPage nat; nat.w = D.pw[p - 1]; nat.h = D.ph[p - 1];
             bool native = false;
             try { native = TtNativeBuild(D, p - 1, nat); } catch (...) { native = false; }
-            if (native) {
+            bool soup = native && !g_range.soupTried.count(p - 1)
+                        && TxtSoupIs(nat, g_range.lang, g_range.sawArabic);
+            if (soup) g_range.soupTried.insert(p - 1);
+            if (native && !soup) {
                 TtLines(nat);   // TtLines sorts every RTL line into reading order itself
+                nat.tick = ++D.tick;
+                D.txt[p - 1] = std::move(nat);
+                TtTrim(D, p - 1);
+                it = D.txt.find(p - 1);
+            } else if (soup) {
+                // The native letters decoded into soup: a font without a usable
+                // ToUnicode map, its bytes falling through the encoding into
+                // accented Latin and bullets that pass every gate the U+FFFD
+                // counter has. The page takes the OCR road like the scan it
+                // behaves like - and the flight speaks the summary's own
+                // language now (the ask's tag rides it), because the profile's
+                // first language was what read Arabic into soup in the first
+                // place. PDFium renders the glyphs right however blind the
+                // CMaps were, so OCR reads the page the user SEES. One flight
+                // per page per run: the arrival's own gate decides native
+                // versus flight when it lands, so a page whose flight comes
+                // back empty-handed keeps its soup and never loops the pump.
+                if (it != D.txt.end()) { D.txt.erase(p - 1); it = D.txt.end(); }
+                if (AiOcrPrewarm(D, p - 1, g_range.lang)) { parked = true; break; }
+                // no OCR seat at all: the soup text is what this page has
+                TtLines(nat);
                 nat.tick = ++D.tick;
                 D.txt[p - 1] = std::move(nat);
                 TtTrim(D, p - 1);
@@ -384,8 +464,10 @@ static void AiRangeTick() {
                 // No engine text: fire the OCR flight (its render is the only
                 // this-thread step) and PARK - the old pump called TtFor here
                 // and froze the message loop 100-300ms per page on scans. The
-                // arrival re-kicks this pump in 1ms.
-                if (AiOcrPrewarm(D, p - 1)) { parked = true; break; }
+                // arrival re-kicks this pump in 1ms. The flight carries the
+                // summary's own language: the profile's first language was
+                // what read Arabic scans into Latin soup and bullets.
+                if (AiOcrPrewarm(D, p - 1, g_range.lang)) { parked = true; break; }
                 // no engine text and no OCR seat: park a placeholder, read
                 // L"", move on (parked=true: TtFor rebuilds the page on the
                 // user's touch instead of serving the shell as final truth)
@@ -402,6 +484,11 @@ static void AiRangeTick() {
         }
         std::wstring t = AiPageTextOf(it->second);
         if (!t.empty()) g_range.text += L"[p. " + std::to_wstring(p) + L"]\n" + t + L"\n\n";
+        if (!g_range.sawArabic && g_range.lang == "Arabic"
+            && TxtScriptPermille(t, "Arabic") >= 250)
+            g_range.sawArabic = true;   // the document vouches for its own script:
+                                        // later pages naming none are soup, not
+                                        // a Latin book asked for in Arabic
         g_range.cur++;
 
         // Surface extraction progress to UI

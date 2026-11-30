@@ -59,6 +59,28 @@ def make_simple_winansi(b):
     b.add(5, stream_obj("", content))
     return b.build(1)
 
+def make_soup_winansi(b):
+    # The SILENT failure the summary's soup gate exists for: a simple font,
+    # WinAnsiEncoding, NO ToUnicode - the byte shapes an Arabic producer emits
+    # when its glyphs ride the 0x80-0xFF slots. The extractor decodes them
+    # through the font's encoding (its only lawful fallback) into accented
+    # Latin, bullets and dots - every char a VALID letter or mark, so the
+    # U+FFFD gate never sees the damage and the soup rides into the summary
+    # word for word. The bytes below are the screenshot's own shapes:
+    # "I-E-.-.IA", "e.uA.-e", number runs, a pure high-Latin block.
+    content = (b"BT /F1 14 Tf 72 720 Td "
+               b"(I-E-\\225-\\225.IA e.u\\300\\225\\350 87.81.85.90 2\\260-4.4 "
+               b"js-4. 4.1.4 "
+               b"\\300\\305\\310\\311\\305\\300\\326\\303\\310\\305\\300\\310 "
+               b"\\305.\\310.\\311 \\326\\202.\\303\\204 \\303\\311\\305) Tj ET\n")
+    b.add(1, "<< /Type /Catalog /Pages 2 0 R >>")
+    b.add(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+    b.add(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+             "/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>")
+    b.add(4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+    b.add(5, stream_obj("", content))
+    return b.build(1)
+
 def make_differences(b):
     # StandardEncoding has no eacute at 0x65; Differences renames codes 101-102.
     content = b"BT /F1 24 Tf 72 720 Td (r\\145sum\\146) Tj ET\n"
@@ -266,6 +288,7 @@ def make_broken_codecs(b):
 
 MAKERS = [
     ("simple_winansi.pdf", make_simple_winansi),
+    ("soup_winansi.pdf", make_soup_winansi),
     ("differences.pdf", make_differences),
     ("arabic_identity.pdf", make_arabic),
     ("latin_cyrillic.pdf", make_latin_cyrillic),
