@@ -226,7 +226,9 @@ body.ctrlhover #digest{cursor:pointer;}
   100%{background:rgba(184,134,11,0.55); box-shadow:0 0 0 rgba(255,213,74,0);}}
 /* The star's three faces: quiet outline, armed pulse (waiting for the word),
    set - gold fill saying a keeper stands. While armed the digest reads as a
-   target: the crosshair replaces the I-beam and the hover plate stands down. */
+   target: the crosshair replaces the I-beam - and the hover green is no
+   exception: the words read green under the pointer while the placement
+   waits, the crosshair is the only sign that a click will plant. */
 #bBook.armed{color:#ffd54a; border-color:#8a6d1a; animation:bmPulse 1.6s ease-in-out infinite;}
 #bBook.set{color:#ffd54a; background:#3a3014; border-color:#8a6d1a;}
 @keyframes bmPulse{0%,100%{box-shadow:0 0 0 0 rgba(255,213,74,0);}
@@ -980,6 +982,8 @@ function placeBookmark(w){   // the armed click found a word: the gold lands,
   S.book={s:w.s, e:w.e, w:w.w, range:w.rng};   // the seat saves, the star
   saveBookSeat();                              // fills, the arm is spent
   S.bmArmed=false;
+  hideWordPlate();   // the hover green dies under the planting click - the
+                     // gold takes the stage, not a stale plate over it
   bookPlate.classList.remove("flash");
   bookPlateFromRect(w.rect);
   starPaint();
@@ -1226,12 +1230,12 @@ function updateWordHighlight(e){
     hideWordPlate(); return;
   }
 
-  if(!pinned && !S.bmArmed){                 // a standing pin keeps its own
-    plate.style.left=(r.left - wrapR.left - 2)+"px";   // rect: the hover must not
-    plate.style.top=(r.top - wrapR.top - 1)+"px";      // walk the green off it -
-    plate.style.width=(r.width + 4)+"px";              // and an armed bookmark
-    plate.style.height=(r.height + 2)+"px";            // keeps the digest clean
-    plate.style.display="block";                       // for the gold to come
+  if(!pinned){                               // a standing pin keeps its own
+    plate.style.left=(r.left - wrapR.left - 2)+"px";   // rect: the hover must
+    plate.style.top=(r.top - wrapR.top - 1)+"px";      // not walk the green off
+    plate.style.width=(r.width + 4)+"px";              // it - bookmarking is no
+    plate.style.height=(r.height + 2)+"px";            // exception: armed, the
+    plate.style.display="block";                       // words still read green
   }
 
   // the popup's own ammunition: the word and the sentence it sits in - the
