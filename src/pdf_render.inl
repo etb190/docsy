@@ -955,7 +955,7 @@ static winrt::Windows::Media::Ocr::OcrEngine OcrEngineGetFor(const std::wstring&
     } catch (...) {   // a malformed tag never kills the caller
     }
     if (!eng) eng = OcrEngineGet();   // the pack is not installed: the profile's
-    s_byTag[tag] = eng;               // engine keeps the old behavior alive
+    s_byTag.emplace(tag, eng);        // engine keeps the old behavior alive
     return eng;
 }
 // The text cache's LRU tail: drop the stalest page's geometry past 256 entries
